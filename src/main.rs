@@ -1,3 +1,4 @@
+mod allow;
 mod ca;
 mod cli;
 mod handler;
@@ -40,7 +41,7 @@ async fn run() -> Result<(), Error> {
         .with_listener(listener)
         .with_ca(authority)
         .with_rustls_connector(aws_lc_rs::default_provider())
-        .with_http_handler(handler::Handler)
+        .with_http_handler(handler::Handler::new(cli.allow))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
