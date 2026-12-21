@@ -1,0 +1,57 @@
+use std::net::IpAddr;
+
+use clap::Parser;
+
+#[derive(Debug, Parser, PartialEq, Eq)]
+#[command(name = "peekcrab")]
+pub struct Cli {
+    /// TCP port to listen on.
+    #[arg(short, long, default_value_t = 8080)]
+    pub port: u16,
+    /// Client IP allowed to use the proxy. Repeat for more than one client.
+    #[arg(long, value_name = "IP")]
+    pub allow: Vec<IpAddr>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_to_port_8080() {
+        let cli = Cli::try_parse_from(["peekcrab"]).expect("parse");
+        assert_eq!(cli.port, 8080);
+    }
+
+    #[test]
+    fn accepts_short_and_long_port() {
+        let short = Cli::try_parse_from(["peekcrab", "-p", "9090"]).expect("short");
+        let long = Cli::try_parse_from(["peekcrab", "--port", "9091"]).expect("long");
+        assert_eq!(short.port, 9090);
+        assert_eq!(long.port, 9091);
+    }
+
+    #[test]
+    fn rejects_a_port_that_is_not_a_number() {
+        assert!(Cli::try_parse_from(["peekcrab", "--port", "nope"]).is_err());
+    }
+
+    #[test]
+    fn collects_repeated_allow_flags() {
+        let cli =
+            Cli::try_parse_from(["peekcrab", "--allow", "10.0.0.2", "--allow", "192.168.1.9"])
+                .expect("parse");
+        assert_eq!(
+            cli.allow,
+            vec![
+                "10.0.0.2".parse::<IpAddr>().expect("ip"),
+                "192.168.1.9".parse::<IpAddr>().expect("ip"),
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_an_allow_value_that_is_not_an_ip() {
+        assert!(Cli::try_parse_from(["peekcrab", "--allow", "phone"]).is_err());
+    }
+}
