@@ -1,5 +1,6 @@
 mod ca;
 mod handler;
+mod trace;
 
 use std::net::SocketAddr;
 use std::process::ExitCode;
@@ -13,6 +14,7 @@ const PORT: u16 = 8080;
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    trace::init();
     if let Err(error) = run().await {
         eprintln!("error: {error}");
         return ExitCode::from(1);

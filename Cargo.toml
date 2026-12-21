@@ -7,3 +7,4 @@ edition = "2024"
 hudsucker = "0.25"
 time = "0.3.55"
 tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "net", "signal"] }
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
