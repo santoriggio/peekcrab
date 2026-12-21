@@ -1052,6 +1052,7 @@ dependencies = [
  "hudsucker",
  "time",
  "tokio",
+ "tracing",
  "tracing-subscriber",
 ]
 

@@ -2,6 +2,7 @@ mod allow;
 mod ca;
 mod cli;
 mod handler;
+mod logline;
 mod trace;
 
 use std::net::SocketAddr;
