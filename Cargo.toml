@@ -4,3 +4,6 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+hudsucker = "0.25"
+time = "0.3.55"
+tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "net", "signal"] }
