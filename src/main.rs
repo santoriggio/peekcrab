@@ -1,16 +1,16 @@
 mod ca;
+mod cli;
 mod handler;
 mod trace;
 
 use std::net::SocketAddr;
 use std::process::ExitCode;
 
+use clap::Parser;
 use hudsucker::Proxy;
 use hudsucker::certificate_authority::RcgenAuthority;
 use hudsucker::rustls::crypto::aws_lc_rs;
 use tokio::net::TcpListener;
-
-const PORT: u16 = 8080;
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -23,12 +23,18 @@ async fn main() -> ExitCode {
 }
 
 async fn run() -> Result<(), Error> {
+    let cli = cli::Cli::parse();
     let issuer = ca::load_or_create(std::path::Path::new("ca"))?;
     let authority = RcgenAuthority::new(issuer, 1_000, aws_lc_rs::default_provider());
 
-    let address = SocketAddr::from(([127, 0, 0, 1], PORT));
-    let listener = TcpListener::bind(address).await.map_err(Error::Bind)?;
-    println!("peekcrab listening on 127.0.0.1:{PORT}");
+    let address = SocketAddr::from(([127, 0, 0, 1], cli.port));
+    let listener = TcpListener::bind(address)
+        .await
+        .map_err(|source| Error::Bind {
+            port: cli.port,
+            source,
+        })?;
+    println!("peekcrab listening on 127.0.0.1:{}", cli.port);
 
     let proxy = Proxy::builder()
         .with_listener(listener)
@@ -46,7 +52,7 @@ async fn run() -> Result<(), Error> {
 #[derive(Debug)]
 enum Error {
     Ca(ca::Error),
-    Bind(std::io::Error),
+    Bind { port: u16, source: std::io::Error },
     Proxy(hudsucker::Error),
 }
 
@@ -54,7 +60,9 @@ impl std::fmt::Display for Error {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Ca(error) => write!(formatter, "{error}"),
-            Self::Bind(error) => write!(formatter, "bind 127.0.0.1:{PORT}: {error}"),
+            Self::Bind { port, source } => {
+                write!(formatter, "bind 127.0.0.1:{port}: {source}")
+            }
             Self::Proxy(error) => write!(formatter, "proxy: {error}"),
         }
     }
@@ -64,7 +72,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Ca(error) => Some(error),
-            Self::Bind(error) => Some(error),
+            Self::Bind { source, .. } => Some(source),
             Self::Proxy(error) => Some(error),
         }
     }
