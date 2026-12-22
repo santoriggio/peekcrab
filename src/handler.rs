@@ -9,11 +9,12 @@ use hudsucker::rustls::server::ClientHello;
 use hudsucker::{Body, HttpContext, HttpHandler, RequestOrResponse};
 
 use crate::allow::{self, RejectLog};
+use crate::bypass::Bypass;
 use crate::logline;
 
-/// Every CONNECT is intercepted so the TLS session can be decrypted.
-pub const fn intercepts_connect() -> bool {
-    true
+/// A CONNECT host is intercepted unless `--bypass` names it.
+pub fn intercepts_connect(host: &str, bypass: &Bypass) -> bool {
+    !bypass.matches(host)
 }
 
 /// TLS is decrypted once CONNECT interception is on.
@@ -58,14 +59,16 @@ struct Pending {
 #[derive(Clone)]
 pub struct Handler {
     allow: Arc<HashSet<IpAddr>>,
+    bypass: Arc<Bypass>,
     rejected: RejectLog,
     pending: Option<Pending>,
 }
 
 impl Handler {
-    pub fn new(allow: impl IntoIterator<Item = IpAddr>) -> Self {
+    pub fn new(allow: impl IntoIterator<Item = IpAddr>, bypass: Bypass) -> Self {
         Self {
             allow: Arc::new(allow.into_iter().collect()),
+            bypass: Arc::new(bypass),
             rejected: RejectLog::default(),
             pending: None,
         }
@@ -92,6 +95,14 @@ fn connect_target(req: &Request<Body>) -> String {
         .unwrap_or_else(|| req.uri().to_string())
 }
 
+fn connect_host(req: &Request<Body>) -> &str {
+    req.uri().host().unwrap_or("")
+}
+
+fn connect_status(host: &str, bypass: &Bypass) -> &'static str {
+    if bypass.matches(host) { "bypass" } else { "-" }
+}
+
 fn forbidden() -> Response<Body> {
     Response::builder()
         .status(StatusCode::FORBIDDEN)
@@ -109,7 +120,13 @@ impl HttpHandler for Handler {
             return forbidden().into();
         }
         if req.method() == Method::CONNECT {
-            emit(req.method().as_str(), &connect_target(&req), "-", None);
+            let host = connect_host(&req);
+            emit(
+                req.method().as_str(),
+                &connect_target(&req),
+                connect_status(host, &self.bypass),
+                None,
+            );
             return req.into();
         }
         if is_websocket_upgrade(req.headers()) {
@@ -154,8 +171,8 @@ impl HttpHandler for Handler {
             .expect("bad gateway response")
     }
 
-    async fn should_intercept_connect(&mut self, _ctx: &HttpContext, _req: &Request<Body>) -> bool {
-        intercepts_connect()
+    async fn should_intercept_connect(&mut self, _ctx: &HttpContext, req: &Request<Body>) -> bool {
+        intercepts_connect(connect_host(req), &self.bypass)
     }
 
     async fn should_intercept_tls(
@@ -176,9 +193,29 @@ mod tests {
     use crate::ca;
 
     #[test]
-    fn intercepts_connect_and_tls() {
-        assert!(intercepts_connect());
+    fn intercepts_connect_unless_the_host_is_bypassed() {
+        let bypass = Bypass::parse(["example.com", "*.example.com"]).expect("bypass");
+        assert!(!intercepts_connect("example.com", &bypass));
+        assert!(!intercepts_connect("www.example.com", &bypass));
+        assert!(intercepts_connect("example.org", &bypass));
         assert!(intercepts_tls());
+    }
+
+    #[test]
+    fn connect_status_is_bypass_only_for_a_matching_host() {
+        let bypass = Bypass::parse(["example.com"]).expect("bypass");
+        assert_eq!(connect_status("example.com", &bypass), "bypass");
+        assert_eq!(connect_status("example.org", &bypass), "-");
+    }
+
+    #[test]
+    fn connect_host_ignores_the_port() {
+        let req = Request::builder()
+            .method(Method::CONNECT)
+            .uri("example.com:443")
+            .body(Body::empty())
+            .expect("request");
+        assert_eq!(connect_host(&req), "example.com");
     }
 
     #[test]
