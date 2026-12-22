@@ -30,13 +30,13 @@ Each allowed request is one line on stdout:
 
 ```text
 CONNECT | example.com:443 | -
-GET | https://example.com/ | 200
+GET | https://example.com:443/ | 200
 GET | http://example.com/ | 200
-GET | https://example.com/socket | -
+GET | https://example.com:443/socket | -
 CONNECT | pinned.example:443 | bypass
 ```
 
-A decrypted CONNECT ends in `-`. A `--bypass` CONNECT ends in `bypass` and is not followed by decrypted request lines. A WebSocket upgrade ends in `-` because the proxy does not see its response status. The upgrade URL is the `http://` or `https://` address the proxy received.
+A decrypted CONNECT ends in `-`. A `--bypass` CONNECT ends in `bypass` and is not followed by decrypted request lines. A WebSocket upgrade ends in `-` because the proxy does not see its response status. The upgrade URL is the `http://` or `https://` address the proxy received. After decryption that address includes the CONNECT port.
 
 When stdout is a terminal, a numeric status is colored: 2xx green, 3xx cyan, 4xx yellow, 5xx red. `-` and `bypass` stay plain.
 
