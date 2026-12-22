@@ -87,3 +87,31 @@ The file is a flat TOML table with `port`, `allow`, and `bypass`. `allow` and `b
 ## Startup
 
 After the listener binds, peekcrab prints whether `peekcrab.toml` was loaded, then the effective port, allow list, and bypass list, then the existing listen line. A new key later is a field on `FileConfig`, a default, a merge rule, and a line in the example file.
+
+# Phase 3 decisions
+
+Phase 3 writes one JSONL session log per run. Request and response bodies stay out of scope.
+
+## File
+
+`logs/` is resolved from `CARGO_MANIFEST_DIR`, the same crate-root rule as `ca/` and `peekcrab.toml`. The directory is mode `0700` and each file is mode `0600`. Those modes are set again with `set_permissions` because a Unix create mode is masked by umask. The file name is the UTC start time, `YYYY-MM-DDTHH-MM-SSZ.jsonl`. A second start in the same second appends `-2`, `-3`, and so on. If the directory or file cannot be created, peekcrab prints `error:` and exits 1. `logs/` is gitignored.
+
+## Record
+
+Each request is one JSON object: `timestamp` (RFC 3339 UTC of `handle_request`), `client_ip`, `method`, `url`, `status`, `duration_ms`, `request_headers`, and `response_headers`. Headers are arrays of `{name, value}` so repeated headers stay repeated. `HeaderMap::iter` yields one pair per value; its order is not wire order. A bypassed CONNECT adds `"bypass": true`. A WebSocket upgrade uses `"status": null`. CONNECT is logged as 200 with empty response headers, matching the empty CONNECT response hudsucker returns. Rejected clients are logged as 403. An upstream forward failure is logged as 502.
+
+hudsucker 0.25 does not call `handle_response` for CONNECT or WebSocket upgrades, so those lines cannot carry the real response headers. CONNECT and WebSocket `duration_ms` is handler time, not tunnel lifetime.
+
+## Writer
+
+Handler clones send lines on a `std::sync::mpsc` channel. `send` does not wait. A dedicated thread writes and flushes each line, so disk I/O stays off the proxy tasks. A write failure after startup prints once on stderr and does not stop the proxy.
+
+Ctrl+C uses the existing graceful shutdown. `proxy.start()` can return while CONNECT or WebSocket tasks spawned by hudsucker still hold handler clones. Waiting for every sender to drop would hang. After `start` returns, peekcrab sends a `Shutdown` message. The writer drains lines already queued, flushes, and exits. Later sends from leftover tunnels are ignored.
+
+## Masking
+
+Masking is on by default and applies to the session log, the stdout URL, and default stderr lines. `--raw` turns it off, prints a startup warning, and is CLI only. `peekcrab.toml` still rejects a `raw` key.
+
+Secret headers become `***`. Query and fragment values are replaced and the key is kept. Matching is ASCII case-insensitive. Exact query names include `token`, `access_token`, `refresh_token`, `code`, `key`, `password`, `sig`, and `jwt`. Any header or parameter whose name contains `token`, `secret`, `password`, `apikey`, `api-key`, `api_key`, `session`, `signature`, `cookie`, or `auth` is also masked. URL masking is done on the string so relative values such as `/cb?code=...` and fragments such as `#access_token=...` still work. Userinfo is replaced with `***`.
+
+Masking does not cover secrets in the URL path, header values whose names match none of those rules, or `RUST_LOG=debug` output. Debug lines can print request details that the default stderr masker does not rewrite.

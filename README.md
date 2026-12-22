@@ -8,16 +8,17 @@ Peekcrab is an HTTP proxy for macOS. It prints one line for each request from an
 cargo run -- --port 8080 --allow 192.168.1.50
 ```
 
-`-p` / `--port` defaults to 8080. Repeat `--allow` for each client IP. Loopback is always allowed, so the Mac can call the proxy without listing itself. Repeat `--bypass` for each host that must stay encrypted; see [Pinned hosts](#pinned-hosts).
+`-p` / `--port` defaults to 8080. Repeat `--allow` for each client IP. Loopback is always allowed, so the Mac can call the proxy without listing itself. Repeat `--bypass` for each host that must stay encrypted; see [Pinned hosts](#pinned-hosts). `--raw` turns off secret masking; see [Session log](#session-log).
 
 Optional settings can live in `peekcrab.toml` next to `Cargo.toml`. Copy `peekcrab.example.toml` to start. The file is gitignored. A missing file or a missing key keeps the defaults. `--port` replaces the file port. `--allow` and `--bypass` add to the file lists. Invalid TOML, a bad value, or an unknown key prints `error:` and exits.
 
-Startup prints whether the file was loaded, the effective settings, the listen address, and the LAN address:
+Startup prints whether the file was loaded, the effective settings, the listen address, the LAN address, and the session log path:
 
 ```text
 peekcrab config: loaded peekcrab.toml
 peekcrab settings: port 8080, allow [192.168.1.50], bypass []
 peekcrab listening on 0.0.0.0:8080 (LAN 192.168.1.20:8080)
+peekcrab log: /Users/you/peekcrab/logs/2026-12-22T09-16-00Z.jsonl
 ```
 
 If `peekcrab.toml` is absent, the first line is `peekcrab config: peekcrab.toml not found, using defaults`.
@@ -44,6 +45,8 @@ CONNECT | pinned.example:443 | bypass
 
 A decrypted CONNECT ends in `-`. A `--bypass` CONNECT ends in `bypass` and is not followed by decrypted request lines. A WebSocket upgrade ends in `-` because the proxy does not see its response status. The upgrade URL is the `http://` or `https://` address the proxy received. After decryption that address includes the CONNECT port.
 
+Query secrets on those lines are replaced with `***` unless `--raw` is set.
+
 When stdout is a terminal, a numeric status is colored: 2xx green, 3xx cyan, 4xx yellow, 5xx red. `-` and `bypass` stay plain.
 
 A client that is not allowed gets an empty HTTP 403. Its address is printed once on stderr:
@@ -52,7 +55,21 @@ A client that is not allowed gets an empty HTTP 403. Its address is printed once
 rejected 192.168.1.50
 ```
 
-Tunnel failures go to stderr through tracing. The default filter is `error,hudsucker=info`. Set `RUST_LOG` to change it.
+Tunnel failures go to stderr through tracing. The default filter is `error,hudsucker=info`. Set `RUST_LOG` to change it. URLs on the default stderr lines are masked the same way as stdout.
+
+## Session log
+
+Each run writes one JSONL file in `logs/` next to `Cargo.toml`. The directory is mode `0700` and the file is mode `0600`. `logs/` is gitignored. The file name is the UTC start time, for example `2026-12-22T09-16-00Z.jsonl`. If peekcrab cannot create that directory or file, it prints `error:` and exits.
+
+Each request is one JSON object: start timestamp, client IP, method, URL, status, duration in milliseconds, and the request and response headers. Repeated headers stay repeated. A bypassed CONNECT sets `"bypass": true`. A WebSocket upgrade uses `"status": null` because the proxy does not see the upgrade response. Bodies are not recorded.
+
+```json
+{"timestamp":"2026-12-22T09:16:00.123Z","client_ip":"192.168.1.50","method":"GET","url":"https://api.example.com/v1/me?access_token=***","status":200,"duration_ms":42,"request_headers":[{"name":"authorization","value":"***"}],"response_headers":[{"name":"set-cookie","value":"***"}]}
+```
+
+Masking is on by default. It replaces `Authorization`, `Cookie`, `Set-Cookie`, API key headers, and any header or query name that contains `token`, `secret`, `password`, `apikey`, `api-key`, `api_key`, `session`, `signature`, `cookie`, or `auth`. It also masks `sig`, `jwt`, URL userinfo, relative `Location` values such as `/cb?code=...`, and `key=value` pairs in a fragment. `--raw` disables masking and prints `peekcrab warning: --raw disables secret masking`. `--raw` cannot be set in `peekcrab.toml`.
+
+Masking does not cover secrets in the URL path, header values whose names match none of those rules, or `RUST_LOG=debug` output.
 
 ## Certificate
 
