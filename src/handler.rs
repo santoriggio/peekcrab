@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::io::IsTerminal;
 use std::net::IpAddr;
 use std::sync::Arc;
+use std::time::Instant;
 
 use hudsucker::hyper::header::{self, HeaderMap};
 use hudsucker::hyper::{Method, Request, Response, StatusCode};
@@ -12,6 +13,7 @@ use crate::allow::{self, RejectLog};
 use crate::bypass::Bypass;
 use crate::logline;
 use crate::mask;
+use crate::session::{self, Record, SessionLog};
 
 /// A CONNECT host is intercepted unless `--bypass` names it.
 pub fn intercepts_connect(host: &str, bypass: &Bypass) -> bool {
@@ -53,8 +55,12 @@ fn trim_ascii(bytes: &[u8]) -> &[u8] {
 
 #[derive(Clone)]
 struct Pending {
+    started: Instant,
+    timestamp: String,
+    client_ip: IpAddr,
     method: String,
     target: String,
+    request_headers: Vec<session::HeaderPair>,
 }
 
 #[derive(Clone)]
@@ -64,16 +70,23 @@ pub struct Handler {
     rejected: RejectLog,
     pending: Option<Pending>,
     raw: bool,
+    log: SessionLog,
 }
 
 impl Handler {
-    pub fn new(allow: impl IntoIterator<Item = IpAddr>, bypass: Bypass, raw: bool) -> Self {
+    pub fn new(
+        allow: impl IntoIterator<Item = IpAddr>,
+        bypass: Bypass,
+        raw: bool,
+        log: SessionLog,
+    ) -> Self {
         Self {
             allow: Arc::new(allow.into_iter().collect()),
             bypass: Arc::new(bypass),
             rejected: RejectLog::default(),
             pending: None,
             raw,
+            log,
         }
     }
 }
@@ -114,6 +127,40 @@ fn forbidden() -> Response<Body> {
         .expect("forbidden response")
 }
 
+impl Handler {
+    fn record(
+        &self,
+        pending: &Pending,
+        url: String,
+        status: Option<u16>,
+        response_headers: Vec<session::HeaderPair>,
+        bypass: bool,
+    ) {
+        self.log.record(Record {
+            timestamp: pending.timestamp.clone(),
+            started: pending.started,
+            client_ip: pending.client_ip.to_string(),
+            method: pending.method.clone(),
+            url,
+            status,
+            request_headers: pending.request_headers.clone(),
+            response_headers,
+            bypass,
+        });
+    }
+
+    fn start_pending(&self, ctx: &HttpContext, req: &Request<Body>, target: String) -> Pending {
+        Pending {
+            started: Instant::now(),
+            timestamp: session::now_timestamp(),
+            client_ip: ctx.client_addr.ip(),
+            method: req.method().to_string(),
+            target,
+            request_headers: session::collect_headers(req.headers(), self.raw),
+        }
+    }
+}
+
 impl HttpHandler for Handler {
     async fn handle_request(&mut self, ctx: &HttpContext, req: Request<Body>) -> RequestOrResponse {
         let ip = ctx.client_addr.ip();
@@ -121,33 +168,44 @@ impl HttpHandler for Handler {
             if self.rejected.claim(ip) {
                 eprintln!("rejected {ip}");
             }
+            let pending = self.start_pending(ctx, &req, req.uri().to_string());
+            self.record(
+                &pending,
+                pending.target.clone(),
+                Some(403),
+                Vec::new(),
+                false,
+            );
             return forbidden().into();
         }
         if req.method() == Method::CONNECT {
             let host = connect_host(&req);
+            let target = connect_target(&req);
             emit(
                 req.method().as_str(),
-                &connect_target(&req),
+                &target,
                 connect_status(host, &self.bypass),
                 None,
                 self.raw,
             );
-            return req.into();
-        }
-        if is_websocket_upgrade(req.headers()) {
-            emit(
-                req.method().as_str(),
-                &req.uri().to_string(),
-                "-",
-                None,
-                self.raw,
+            let pending = self.start_pending(ctx, &req, target);
+            self.record(
+                &pending,
+                pending.target.clone(),
+                Some(200),
+                Vec::new(),
+                self.bypass.matches(host),
             );
             return req.into();
         }
-        self.pending = Some(Pending {
-            method: req.method().to_string(),
-            target: req.uri().to_string(),
-        });
+        if is_websocket_upgrade(req.headers()) {
+            let target = req.uri().to_string();
+            emit(req.method().as_str(), &target, "-", None, self.raw);
+            let pending = self.start_pending(ctx, &req, target);
+            self.record(&pending, pending.target.clone(), None, Vec::new(), false);
+            return req.into();
+        }
+        self.pending = Some(self.start_pending(ctx, &req, req.uri().to_string()));
         req.into()
     }
 
@@ -161,6 +219,8 @@ impl HttpHandler for Handler {
                 Some(code),
                 self.raw,
             );
+            let headers = session::collect_headers(res.headers(), self.raw);
+            self.record(&pending, pending.target.clone(), Some(code), headers, false);
         }
         res
     }
@@ -172,6 +232,13 @@ impl HttpHandler for Handler {
     ) -> Response<Body> {
         if let Some(pending) = self.pending.take() {
             emit(&pending.method, &pending.target, "502", Some(502), self.raw);
+            self.record(
+                &pending,
+                pending.target.clone(),
+                Some(502),
+                Vec::new(),
+                false,
+            );
         }
         tracing::error!(
             error = &err as &dyn std::error::Error,

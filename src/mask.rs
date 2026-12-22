@@ -41,6 +41,79 @@ pub fn maybe_mask_url(url: &str, raw: bool) -> String {
     if raw { url.to_string() } else { mask_url(url) }
 }
 
+const EXACT_HEADERS: &[&str] = &[
+    "authorization",
+    "proxy-authorization",
+    "cookie",
+    "set-cookie",
+    "x-api-key",
+    "api-key",
+    "x-auth-token",
+    "api-token",
+];
+
+/// Mask a header value. Secret headers become `***`. URL-like values are rewritten.
+pub fn mask_header(name: &str, value: &str, raw: bool) -> String {
+    if raw {
+        return value.to_string();
+    }
+    if sensitive_header(name) {
+        MASK.to_string()
+    } else if looks_like_url(value) {
+        mask_url(value)
+    } else {
+        value.to_string()
+    }
+}
+
+/// Mask URL-like values inside a stderr or tracing line.
+pub fn mask_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        if let Some(stripped) = rest.strip_prefix("uri=") {
+            out.push_str("uri=");
+            let end = value_end(stripped);
+            out.push_str(&mask_url(&stripped[..end]));
+            rest = &stripped[end..];
+            continue;
+        }
+        if rest.starts_with("https://") || rest.starts_with("http://") {
+            let end = value_end(rest);
+            out.push_str(&mask_url(&rest[..end]));
+            rest = &rest[end..];
+            continue;
+        }
+        let ch = rest.chars().next().expect("non-empty");
+        out.push(ch);
+        rest = &rest[ch.len_utf8()..];
+    }
+    out
+}
+
+/// `--raw` leaves stderr text unchanged.
+pub fn maybe_mask_text(text: &str, raw: bool) -> String {
+    if raw {
+        text.to_string()
+    } else {
+        mask_text(text)
+    }
+}
+
+fn sensitive_header(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    EXACT_HEADERS.iter().any(|exact| lower == *exact) || contains_secret_part(&lower)
+}
+
+fn looks_like_url(value: &str) -> bool {
+    value.contains("://") || value.starts_with('/') || value.contains('?') || value.contains('#')
+}
+
+fn value_end(text: &str) -> usize {
+    text.find(|ch: char| ch.is_whitespace() || matches!(ch, '"' | '\'' | ')' | ']' | '>' | ','))
+        .unwrap_or(text.len())
+}
+
 fn mask_userinfo(url: &str) -> String {
     let Some(scheme_end) = url.find("://") else {
         return url.to_string();
@@ -182,6 +255,44 @@ mod tests {
         assert_eq!(
             maybe_mask_url(url, false),
             "https://example.com/?access_token=***"
+        );
+    }
+
+    #[test]
+    fn masks_secret_headers_and_url_headers() {
+        assert_eq!(mask_header("Authorization", "Bearer abc", false), "***");
+        assert_eq!(mask_header("Cookie", "a=1", false), "***");
+        assert_eq!(mask_header("Set-Cookie", "a=1", false), "***");
+        assert_eq!(mask_header("X-Api-Key", "k", false), "***");
+        assert_eq!(mask_header("X-Session-Id", "s", false), "***");
+        assert_eq!(
+            mask_header("Location", "/cb?code=abc", false),
+            "/cb?code=***"
+        );
+        assert_eq!(
+            mask_header("Referer", "https://example.com/#access_token=abc", false),
+            "https://example.com/#access_token=***"
+        );
+        assert_eq!(mask_header("Accept", "text/html", false), "text/html");
+        assert_eq!(
+            mask_header("Authorization", "Bearer abc", true),
+            "Bearer abc"
+        );
+    }
+
+    #[test]
+    fn masks_urls_inside_stderr_text() {
+        assert_eq!(
+            mask_text("uri=https://example.com/?token=secret client_addr=1.1.1.1"),
+            "uri=https://example.com/?token=*** client_addr=1.1.1.1"
+        );
+        assert_eq!(
+            mask_text("failed https://example.com/cb?code=xyz"),
+            "failed https://example.com/cb?code=***"
+        );
+        assert_eq!(
+            maybe_mask_text("uri=https://example.com/?token=secret", true),
+            "uri=https://example.com/?token=secret"
         );
     }
 }
