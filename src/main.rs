@@ -25,12 +25,13 @@ async fn main() -> ExitCode {
 
 async fn run() -> Result<(), Error> {
     let cli = cli::Cli::parse();
+    let port = cli.port.unwrap_or(8080);
     let bypass = bypass::Bypass::parse(&cli.bypass)?;
     let issuer = ca::load_or_create(&ca::project_ca_dir())?;
     let authority = RcgenAuthority::new(issuer, 1_000, aws_lc_rs::default_provider());
 
-    let listener = listen::bind_listener(cli.port).await?;
-    println!("{}", listen::startup_line(cli.port, listen::lan_ip()));
+    let listener = listen::bind_listener(port).await?;
+    println!("{}", listen::startup_line(port, listen::lan_ip()));
 
     let proxy = Proxy::builder()
         .with_listener(listener)

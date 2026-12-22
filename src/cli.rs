@@ -5,9 +5,9 @@ use clap::Parser;
 #[derive(Debug, Parser, PartialEq, Eq)]
 #[command(name = "peekcrab")]
 pub struct Cli {
-    /// TCP port to listen on.
-    #[arg(short, long, default_value_t = 8080)]
-    pub port: u16,
+    /// TCP port to listen on. Defaults to 8080 when omitted.
+    #[arg(short, long)]
+    pub port: Option<u16>,
     /// Client IP allowed to use the proxy. Repeat for more than one client.
     #[arg(long, value_name = "IP")]
     pub allow: Vec<IpAddr>,
@@ -22,17 +22,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_to_port_8080() {
+    fn leaves_port_unset_when_omitted() {
         let cli = Cli::try_parse_from(["peekcrab"]).expect("parse");
-        assert_eq!(cli.port, 8080);
+        assert_eq!(cli.port, None);
     }
 
     #[test]
     fn accepts_short_and_long_port() {
         let short = Cli::try_parse_from(["peekcrab", "-p", "9090"]).expect("short");
         let long = Cli::try_parse_from(["peekcrab", "--port", "9091"]).expect("long");
-        assert_eq!(short.port, 9090);
-        assert_eq!(long.port, 9091);
+        assert_eq!(short.port, Some(9090));
+        assert_eq!(long.port, Some(9091));
     }
 
     #[test]
