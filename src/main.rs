@@ -2,6 +2,7 @@ mod allow;
 mod bypass;
 mod ca;
 mod cli;
+mod config;
 mod handler;
 mod listen;
 mod logline;
@@ -25,19 +26,22 @@ async fn main() -> ExitCode {
 
 async fn run() -> Result<(), Error> {
     let cli = cli::Cli::parse();
-    let port = cli.port.unwrap_or(8080);
-    let bypass = bypass::Bypass::parse(&cli.bypass)?;
+    let file = config::load(&config::project_config_path())?;
+    let settings = config::merge(&cli, file)?;
+    let bypass = bypass::Bypass::parse(&settings.bypass)?;
     let issuer = ca::load_or_create(&ca::project_ca_dir())?;
     let authority = RcgenAuthority::new(issuer, 1_000, aws_lc_rs::default_provider());
 
-    let listener = listen::bind_listener(port).await?;
-    println!("{}", listen::startup_line(port, listen::lan_ip()));
+    let listener = listen::bind_listener(settings.port).await?;
+    println!("{}", config::config_line(settings.loaded));
+    println!("{}", config::settings_line(&settings));
+    println!("{}", listen::startup_line(settings.port, listen::lan_ip()));
 
     let proxy = Proxy::builder()
         .with_listener(listener)
         .with_ca(authority)
         .with_rustls_connector(aws_lc_rs::default_provider())
-        .with_http_handler(handler::Handler::new(cli.allow, bypass))
+        .with_http_handler(handler::Handler::new(settings.allow, bypass))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
@@ -50,6 +54,7 @@ async fn run() -> Result<(), Error> {
 enum Error {
     Bypass(bypass::Error),
     Ca(ca::Error),
+    Config(config::Error),
     Listen(listen::BindError),
     Proxy(hudsucker::Error),
 }
@@ -59,6 +64,7 @@ impl std::fmt::Display for Error {
         match self {
             Self::Bypass(error) => write!(formatter, "{error}"),
             Self::Ca(error) => write!(formatter, "{error}"),
+            Self::Config(error) => write!(formatter, "{error}"),
             Self::Listen(error) => write!(formatter, "{error}"),
             Self::Proxy(error) => write!(formatter, "proxy: {error}"),
         }
@@ -70,6 +76,7 @@ impl std::error::Error for Error {
         match self {
             Self::Bypass(error) => Some(error),
             Self::Ca(error) => Some(error),
+            Self::Config(error) => Some(error),
             Self::Listen(error) => Some(error),
             Self::Proxy(error) => Some(error),
         }
@@ -85,6 +92,12 @@ impl From<bypass::Error> for Error {
 impl From<ca::Error> for Error {
     fn from(error: ca::Error) -> Self {
         Self::Ca(error)
+    }
+}
+
+impl From<config::Error> for Error {
+    fn from(error: config::Error) -> Self {
+        Self::Config(error)
     }
 }
 
