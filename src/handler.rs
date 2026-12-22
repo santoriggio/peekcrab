@@ -3,6 +3,7 @@ use std::io::IsTerminal;
 use std::net::IpAddr;
 use std::sync::Arc;
 
+use hudsucker::hyper::header::{self, HeaderMap};
 use hudsucker::hyper::{Method, Request, Response, StatusCode};
 use hudsucker::rustls::server::ClientHello;
 use hudsucker::{Body, HttpContext, HttpHandler, RequestOrResponse};
@@ -10,9 +11,42 @@ use hudsucker::{Body, HttpContext, HttpHandler, RequestOrResponse};
 use crate::allow::{self, RejectLog};
 use crate::logline;
 
-/// Phase 1 tunnels the bytes. Returning false keeps TLS decryption off.
-pub const fn decrypts() -> bool {
-    false
+/// Every CONNECT is intercepted so the TLS session can be decrypted.
+pub const fn intercepts_connect() -> bool {
+    true
+}
+
+/// TLS is decrypted once CONNECT interception is on.
+pub const fn intercepts_tls() -> bool {
+    true
+}
+
+/// Same rule hudsucker uses before it upgrades a WebSocket.
+pub fn is_websocket_upgrade(headers: &HeaderMap) -> bool {
+    header_has_token(headers, header::CONNECTION, "upgrade")
+        && header_has_token(headers, header::UPGRADE, "websocket")
+}
+
+fn header_has_token(headers: &HeaderMap, name: header::HeaderName, token: &str) -> bool {
+    headers.get_all(name).iter().any(|value| {
+        value.as_bytes().split(|byte| *byte == b',').any(|part| {
+            let part = trim_ascii(part);
+            part.eq_ignore_ascii_case(token.as_bytes())
+        })
+    })
+}
+
+fn trim_ascii(bytes: &[u8]) -> &[u8] {
+    let start = bytes
+        .iter()
+        .position(|byte| !byte.is_ascii_whitespace())
+        .unwrap_or(bytes.len());
+    let end = bytes
+        .iter()
+        .rposition(|byte| !byte.is_ascii_whitespace())
+        .map(|index| index + 1)
+        .unwrap_or(start);
+    &bytes[start..end]
 }
 
 #[derive(Clone)]
@@ -78,6 +112,10 @@ impl HttpHandler for Handler {
             emit(req.method().as_str(), &connect_target(&req), "-", None);
             return req.into();
         }
+        if is_websocket_upgrade(req.headers()) {
+            emit(req.method().as_str(), &req.uri().to_string(), "-", None);
+            return req.into();
+        }
         self.pending = Some(Pending {
             method: req.method().to_string(),
             target: req.uri().to_string(),
@@ -117,7 +155,7 @@ impl HttpHandler for Handler {
     }
 
     async fn should_intercept_connect(&mut self, _ctx: &HttpContext, _req: &Request<Body>) -> bool {
-        decrypts()
+        intercepts_connect()
     }
 
     async fn should_intercept_tls(
@@ -125,16 +163,62 @@ impl HttpHandler for Handler {
         _ctx: &HttpContext,
         _client_hello: ClientHello<'_>,
     ) -> bool {
-        decrypts()
+        intercepts_tls()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hudsucker::certificate_authority::{CertificateAuthority, RcgenAuthority};
+    use hudsucker::rustls::crypto::aws_lc_rs;
+
+    use crate::ca;
 
     #[test]
-    fn does_not_decrypt() {
-        assert!(!decrypts());
+    fn intercepts_connect_and_tls() {
+        assert!(intercepts_connect());
+        assert!(intercepts_tls());
+    }
+
+    #[test]
+    fn recognizes_a_websocket_upgrade() {
+        let req = Request::builder()
+            .uri("https://example.com/socket")
+            .header(header::CONNECTION, "keep-alive, Upgrade")
+            .header(header::UPGRADE, "websocket")
+            .body(Body::empty())
+            .expect("request");
+        assert!(is_websocket_upgrade(req.headers()));
+    }
+
+    #[test]
+    fn ignores_a_request_that_is_not_a_websocket_upgrade() {
+        let req = Request::builder()
+            .uri("https://example.com/")
+            .header(header::CONNECTION, "keep-alive")
+            .body(Body::empty())
+            .expect("request");
+        assert!(!is_websocket_upgrade(req.headers()));
+    }
+
+    #[tokio::test]
+    async fn client_alpn_is_http1_only() {
+        let dir = std::env::temp_dir().join(format!(
+            "peekcrab-alpn-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock")
+                .as_nanos()
+        ));
+        let issuer = ca::load_or_create(&dir).expect("ca");
+        let authority = RcgenAuthority::new(issuer, 1_000, aws_lc_rs::default_provider());
+        let uri: hudsucker::hyper::Uri = "https://example.com".parse().expect("uri");
+        let config = authority
+            .gen_server_config(uri.authority().expect("authority"))
+            .await;
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(config.alpn_protocols, vec![b"http/1.1".to_vec()]);
     }
 }
