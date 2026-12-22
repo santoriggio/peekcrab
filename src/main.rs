@@ -6,6 +6,7 @@ mod config;
 mod handler;
 mod listen;
 mod logline;
+mod mask;
 mod trace;
 
 use std::process::ExitCode;

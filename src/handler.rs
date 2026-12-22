@@ -11,6 +11,7 @@ use hudsucker::{Body, HttpContext, HttpHandler, RequestOrResponse};
 use crate::allow::{self, RejectLog};
 use crate::bypass::Bypass;
 use crate::logline;
+use crate::mask;
 
 /// A CONNECT host is intercepted unless `--bypass` names it.
 pub fn intercepts_connect(host: &str, bypass: &Bypass) -> bool {
@@ -76,11 +77,12 @@ impl Handler {
 }
 
 fn emit(method: &str, target: &str, status: &str, code: Option<u16>) {
+    let target = mask::mask_url(target);
     println!(
         "{}",
         logline::render(
             method,
-            target,
+            &target,
             status,
             code,
             std::io::stdout().is_terminal(),
