@@ -11,6 +11,11 @@ use time::{Duration, OffsetDateTime};
 const CERT_FILE: &str = "peekcrab-ca.cer";
 const KEY_FILE: &str = "peekcrab-ca.key";
 
+/// CA files live next to the crate, not the process working directory.
+pub fn project_ca_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("ca")
+}
+
 /// One-year window, starting yesterday so a skewed clock still accepts the CA.
 pub fn validity_window(now: OffsetDateTime) -> Option<(OffsetDateTime, OffsetDateTime)> {
     let not_before = now.checked_sub(Duration::days(1))?;
@@ -205,6 +210,13 @@ mod tests {
 
     fn mode(path: &Path) -> u32 {
         fs::metadata(path).expect("metadata").permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn project_ca_dir_is_under_the_crate_root() {
+        let dir = project_ca_dir();
+        assert!(dir.is_absolute());
+        assert_eq!(dir, Path::new(env!("CARGO_MANIFEST_DIR")).join("ca"));
     }
 
     #[test]

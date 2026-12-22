@@ -35,3 +35,33 @@ Only the status is colored, and only when stdout is a terminal: 2xx green, 3xx c
 ## Errors
 
 `tracing-subscriber` writes to stderr. The filter is `RUST_LOG` when that variable is set and valid. Otherwise it is `error`, so tunnel failures are visible without hudsucker's debug noise. Request lines stay on stdout.
+
+# Phase 2 decisions
+
+Phase 2 decrypts HTTPS with the CA from phase 1. Headers, bodies, and a log file stay out of scope.
+
+## CA location
+
+`ca/` is resolved from `CARGO_MANIFEST_DIR`, not the process working directory. Peekcrab is a repo-local tool. Starting it from another directory must still load and create the same CA.
+
+## TLS interception
+
+`should_intercept_connect` returns true unless `--bypass` matches the CONNECT hostname. `should_intercept_tls` returns true. hudsucker then terminates TLS with a certificate signed by the CA and forwards the inner HTTP request. The inner URI is rewritten to an absolute `https://` URL, and the existing response path prints `METHOD | URL | status`.
+
+Every CONNECT is still printed in `handle_request`. The status is `-` when the host will be decrypted and `bypass` when it will be tunneled. A WebSocket upgrade also skips `handle_response`, so `handle_request` prints `METHOD | URL | -` when `Connection` contains `Upgrade` and `Upgrade` contains `websocket`. After decryption that URL is `https://…`. The default WebSocket handler forwards frames. `with_rustls_connector` already installs the same verifying rustls config as the WebSocket connector, so `wss` needs no extra handler.
+
+## HTTP/1.1
+
+Peekcrab depends on hudsucker 0.25 with default features. The `http2` feature is off. `RcgenAuthority` then advertises only `http/1.1` in ALPN. A test reads that list from the generated server config. A client that offers only `h2` cannot finish the handshake.
+
+## Upstream certificates
+
+The proxy keeps `with_rustls_connector`. That client config trusts the webpki roots and verifies the origin certificate. A bad origin certificate fails the forward and prints status 502.
+
+## Bypass
+
+`--bypass` is repeatable. The CONNECT hostname is compared case-insensitively, without the port. An exact name matches only that host. `*.example.com` matches one or more labels under `example.com`, including `a.b.example.com`, and does not match the apex. An empty pattern, a bare `*`, and a pattern whose remainder contains `*` are rejected at startup. A matching host returns false from `should_intercept_connect`, and hudsucker copies the bytes through after peeking the first four.
+
+## Client certificate rejection
+
+hudsucker 0.25 does not call the HTTP handler when the client rejects the generated certificate. It logs `Failed to establish TLS connection` inside `process_connect`. That task is spawned from the instrumented `proxy` span, whose `uri` field is the CONNECT target. The default filter is `error,hudsucker=info` so that INFO span is recorded and the fmt layer prints it. curl through the proxy without trusting the CA printed `uri=example.com:443` on that error line and no other hudsucker lines. No custom tracing layer was added. The README tells the user to pass that host to `--bypass`.

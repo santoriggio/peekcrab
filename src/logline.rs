@@ -57,6 +57,10 @@ mod tests {
             render("CONNECT", "example.com:443", "-", None, true),
             "CONNECT | example.com:443 | -"
         );
+        assert_eq!(
+            render("CONNECT", "example.com:443", "bypass", None, true),
+            "CONNECT | example.com:443 | bypass"
+        );
     }
 
     #[test]

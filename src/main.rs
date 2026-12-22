@@ -1,4 +1,5 @@
 mod allow;
+mod bypass;
 mod ca;
 mod cli;
 mod handler;
@@ -24,7 +25,8 @@ async fn main() -> ExitCode {
 
 async fn run() -> Result<(), Error> {
     let cli = cli::Cli::parse();
-    let issuer = ca::load_or_create(std::path::Path::new("ca"))?;
+    let bypass = bypass::Bypass::parse(&cli.bypass)?;
+    let issuer = ca::load_or_create(&ca::project_ca_dir())?;
     let authority = RcgenAuthority::new(issuer, 1_000, aws_lc_rs::default_provider());
 
     let listener = listen::bind_listener(cli.port).await?;
@@ -34,7 +36,7 @@ async fn run() -> Result<(), Error> {
         .with_listener(listener)
         .with_ca(authority)
         .with_rustls_connector(aws_lc_rs::default_provider())
-        .with_http_handler(handler::Handler::new(cli.allow))
+        .with_http_handler(handler::Handler::new(cli.allow, bypass))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
@@ -45,6 +47,7 @@ async fn run() -> Result<(), Error> {
 
 #[derive(Debug)]
 enum Error {
+    Bypass(bypass::Error),
     Ca(ca::Error),
     Listen(listen::BindError),
     Proxy(hudsucker::Error),
@@ -53,6 +56,7 @@ enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Bypass(error) => write!(formatter, "{error}"),
             Self::Ca(error) => write!(formatter, "{error}"),
             Self::Listen(error) => write!(formatter, "{error}"),
             Self::Proxy(error) => write!(formatter, "proxy: {error}"),
@@ -63,10 +67,17 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::Bypass(error) => Some(error),
             Self::Ca(error) => Some(error),
             Self::Listen(error) => Some(error),
             Self::Proxy(error) => Some(error),
         }
+    }
+}
+
+impl From<bypass::Error> for Error {
+    fn from(error: bypass::Error) -> Self {
+        Self::Bypass(error)
     }
 }
 

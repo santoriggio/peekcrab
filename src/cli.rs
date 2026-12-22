@@ -11,6 +11,10 @@ pub struct Cli {
     /// Client IP allowed to use the proxy. Repeat for more than one client.
     #[arg(long, value_name = "IP")]
     pub allow: Vec<IpAddr>,
+    /// Host to tunnel without decrypting. Repeat for more than one host.
+    /// `*.example.com` matches subdomains, not the apex.
+    #[arg(long, value_name = "HOST")]
+    pub bypass: Vec<String>,
 }
 
 #[cfg(test)]
@@ -53,5 +57,18 @@ mod tests {
     #[test]
     fn rejects_an_allow_value_that_is_not_an_ip() {
         assert!(Cli::try_parse_from(["peekcrab", "--allow", "phone"]).is_err());
+    }
+
+    #[test]
+    fn collects_repeated_bypass_flags() {
+        let cli = Cli::try_parse_from([
+            "peekcrab",
+            "--bypass",
+            "example.com",
+            "--bypass",
+            "*.example.com",
+        ])
+        .expect("parse");
+        assert_eq!(cli.bypass, vec!["example.com", "*.example.com"]);
     }
 }
