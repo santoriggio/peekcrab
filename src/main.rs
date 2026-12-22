@@ -24,7 +24,7 @@ async fn main() -> ExitCode {
 
 async fn run() -> Result<(), Error> {
     let cli = cli::Cli::parse();
-    let issuer = ca::load_or_create(std::path::Path::new("ca"))?;
+    let issuer = ca::load_or_create(&ca::project_ca_dir())?;
     let authority = RcgenAuthority::new(issuer, 1_000, aws_lc_rs::default_provider());
 
     let listener = listen::bind_listener(cli.port).await?;
