@@ -3,3 +3,4 @@ ca/
 logs/
 *.pem
 *.key
+peekcrab.toml

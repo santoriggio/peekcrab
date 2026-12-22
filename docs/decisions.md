@@ -65,3 +65,25 @@ The proxy keeps `with_rustls_connector`. That client config trusts the webpki ro
 ## Client certificate rejection
 
 hudsucker 0.25 does not call the HTTP handler when the client rejects the generated certificate. It logs `Failed to establish TLS connection` inside `process_connect`. That task is spawned from the instrumented `proxy` span, whose `uri` field is the CONNECT target. The default filter is `error,hudsucker=info` so that INFO span is recorded and the fmt layer prints it. curl through the proxy without trusting the CA printed `uri=example.com:443` on that error line and no other hudsucker lines. No custom tracing layer was added. The README tells the user to pass that host to `--bypass`.
+
+# Config file decisions
+
+This phase adds an optional `peekcrab.toml`. Session logs, `--raw`, hot reload, and a `--config` path stay out of scope.
+
+## File location
+
+`peekcrab.toml` is resolved from `CARGO_MANIFEST_DIR`, the same crate-root rule as `ca/`. Starting peekcrab from another directory still reads the repo file. The file is optional and gitignored. `peekcrab.example.toml` is committed with comments and no secrets.
+
+## Keys and precedence
+
+The file is a flat TOML table with `port`, `allow`, and `bypass`. `allow` and `bypass` use the same values as the matching flags. A missing key keeps the current default: port 8080 and empty lists. `--port` replaces the file port. `--allow` and `--bypass` append to the file lists, file entries first. Precedence is CLI, then file, then default.
+
+`--port` is `Option<u16>` so an omitted flag is distinct from `--port 8080`. The default is applied after the file is read.
+
+## Validation
+
+`serde` deserializes the file with `deny_unknown_fields`. Invalid TOML, a wrong type, a port outside `u16`, an `allow` entry that is not an IP, an unknown key, or a bypass pattern that `Bypass::parse` rejects prints `error:` and exits 1. Bypass errors say `invalid bypass host` so a file value is not labeled `--bypass`.
+
+## Startup
+
+After the listener binds, peekcrab prints whether `peekcrab.toml` was loaded, then the effective port, allow list, and bypass list, then the existing listen line. A new key later is a field on `FileConfig`, a default, a merge rule, and a line in the example file.

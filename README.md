@@ -10,11 +10,17 @@ cargo run -- --port 8080 --allow 192.168.1.50
 
 `-p` / `--port` defaults to 8080. Repeat `--allow` for each client IP. Loopback is always allowed, so the Mac can call the proxy without listing itself. Repeat `--bypass` for each host that must stay encrypted; see [Pinned hosts](#pinned-hosts).
 
-Startup prints the listen address and the LAN address:
+Optional settings can live in `peekcrab.toml` next to `Cargo.toml`. Copy `peekcrab.example.toml` to start. The file is gitignored. A missing file or a missing key keeps the defaults. `--port` replaces the file port. `--allow` and `--bypass` add to the file lists. Invalid TOML, a bad value, or an unknown key prints `error:` and exits.
+
+Startup prints whether the file was loaded, the effective settings, the listen address, and the LAN address:
 
 ```text
+peekcrab config: loaded peekcrab.toml
+peekcrab settings: port 8080, allow [192.168.1.50], bypass []
 peekcrab listening on 0.0.0.0:8080 (LAN 192.168.1.20:8080)
 ```
+
+If `peekcrab.toml` is absent, the first line is `peekcrab config: peekcrab.toml not found, using defaults`.
 
 On the iPhone, set the Wi-Fi HTTP proxy to that LAN IP and port. If the lookup fails, the line says `LAN address unavailable`.
 
@@ -81,4 +87,4 @@ ERROR proxy{version=HTTP/1.1 method=CONNECT uri=example.com:443 client_addr=192.
 cargo run -- --port 8080 --allow 192.168.1.50 --bypass example.com
 ```
 
-`--bypass example.com` matches that host only. `--bypass '*.example.com'` matches subdomains such as `www.example.com`, including nested names, and does not match `example.com`. Matching ignores case and the port. A bypassed host is tunneled without decryption, so the pinned app can use its own certificate. Its CONNECT line ends in `bypass`.
+`--bypass example.com` matches that host only. `--bypass '*.example.com'` matches subdomains such as `www.example.com`, including nested names, and does not match `example.com`. Matching ignores case and the port. The same patterns work in the `bypass` list in `peekcrab.toml`. A bypassed host is tunneled without decryption, so the pinned app can use its own certificate. Its CONNECT line ends in `bypass`.

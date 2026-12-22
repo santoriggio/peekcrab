@@ -1,0 +1,13 @@
+# Optional local settings. Copy this file to peekcrab.toml.
+# Missing keys keep the defaults. CLI flags win: --port replaces port,
+# and --allow / --bypass add to these lists.
+
+# TCP port to listen on. Default 8080.
+port = 8080
+
+# Client IPs allowed to use the proxy. Loopback is always allowed.
+allow = ["192.168.1.50"]
+
+# Hosts to tunnel without decrypting. Same rules as --bypass:
+# example.com matches that host only; *.example.com matches subdomains.
+bypass = ["example.com", "*.example.com"]
