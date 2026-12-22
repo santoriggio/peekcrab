@@ -15,6 +15,9 @@ pub struct Cli {
     /// `*.example.com` matches subdomains, not the apex.
     #[arg(long, value_name = "HOST")]
     pub bypass: Vec<String>,
+    /// Write secrets to the terminal and the session log. CLI only.
+    #[arg(long)]
+    pub raw: bool,
 }
 
 #[cfg(test)]
@@ -70,5 +73,17 @@ mod tests {
         ])
         .expect("parse");
         assert_eq!(cli.bypass, vec!["example.com", "*.example.com"]);
+    }
+
+    #[test]
+    fn raw_is_off_when_omitted() {
+        let cli = Cli::try_parse_from(["peekcrab"]).expect("parse");
+        assert!(!cli.raw);
+    }
+
+    #[test]
+    fn accepts_raw_flag() {
+        let cli = Cli::try_parse_from(["peekcrab", "--raw"]).expect("parse");
+        assert!(cli.raw);
     }
 }

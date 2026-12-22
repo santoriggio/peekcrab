@@ -63,21 +63,23 @@ pub struct Handler {
     bypass: Arc<Bypass>,
     rejected: RejectLog,
     pending: Option<Pending>,
+    raw: bool,
 }
 
 impl Handler {
-    pub fn new(allow: impl IntoIterator<Item = IpAddr>, bypass: Bypass) -> Self {
+    pub fn new(allow: impl IntoIterator<Item = IpAddr>, bypass: Bypass, raw: bool) -> Self {
         Self {
             allow: Arc::new(allow.into_iter().collect()),
             bypass: Arc::new(bypass),
             rejected: RejectLog::default(),
             pending: None,
+            raw,
         }
     }
 }
 
-fn emit(method: &str, target: &str, status: &str, code: Option<u16>) {
-    let target = mask::mask_url(target);
+fn emit(method: &str, target: &str, status: &str, code: Option<u16>, raw: bool) {
+    let target = mask::maybe_mask_url(target, raw);
     println!(
         "{}",
         logline::render(
@@ -128,11 +130,18 @@ impl HttpHandler for Handler {
                 &connect_target(&req),
                 connect_status(host, &self.bypass),
                 None,
+                self.raw,
             );
             return req.into();
         }
         if is_websocket_upgrade(req.headers()) {
-            emit(req.method().as_str(), &req.uri().to_string(), "-", None);
+            emit(
+                req.method().as_str(),
+                &req.uri().to_string(),
+                "-",
+                None,
+                self.raw,
+            );
             return req.into();
         }
         self.pending = Some(Pending {
@@ -150,6 +159,7 @@ impl HttpHandler for Handler {
                 &pending.target,
                 &code.to_string(),
                 Some(code),
+                self.raw,
             );
         }
         res
@@ -161,7 +171,7 @@ impl HttpHandler for Handler {
         err: hudsucker::hyper_util::client::legacy::Error,
     ) -> Response<Body> {
         if let Some(pending) = self.pending.take() {
-            emit(&pending.method, &pending.target, "502", Some(502));
+            emit(&pending.method, &pending.target, "502", Some(502), self.raw);
         }
         tracing::error!(
             error = &err as &dyn std::error::Error,

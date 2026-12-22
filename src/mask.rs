@@ -36,6 +36,11 @@ pub fn mask_url(url: &str) -> String {
     mask_query_and_fragment(&with_userinfo)
 }
 
+/// `--raw` leaves the original URL in place.
+pub fn maybe_mask_url(url: &str, raw: bool) -> String {
+    if raw { url.to_string() } else { mask_url(url) }
+}
+
 fn mask_userinfo(url: &str) -> String {
     let Some(scheme_end) = url.find("://") else {
         return url.to_string();
@@ -168,5 +173,15 @@ mod tests {
     #[test]
     fn leaves_plain_connect_targets_alone() {
         assert_eq!(mask_url("example.com:443"), "example.com:443");
+    }
+
+    #[test]
+    fn raw_leaves_the_original_url() {
+        let url = "https://example.com/?access_token=abc";
+        assert_eq!(maybe_mask_url(url, true), url);
+        assert_eq!(
+            maybe_mask_url(url, false),
+            "https://example.com/?access_token=***"
+        );
     }
 }

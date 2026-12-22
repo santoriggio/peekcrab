@@ -37,12 +37,15 @@ async fn run() -> Result<(), Error> {
     println!("{}", config::config_line(settings.loaded));
     println!("{}", config::settings_line(&settings));
     println!("{}", listen::startup_line(settings.port, listen::lan_ip()));
+    if cli.raw {
+        println!("peekcrab warning: --raw disables secret masking");
+    }
 
     let proxy = Proxy::builder()
         .with_listener(listener)
         .with_ca(authority)
         .with_rustls_connector(aws_lc_rs::default_provider())
-        .with_http_handler(handler::Handler::new(settings.allow, bypass))
+        .with_http_handler(handler::Handler::new(settings.allow, bypass, cli.raw))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })

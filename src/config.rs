@@ -141,6 +141,7 @@ mod tests {
             port,
             allow: allow.iter().map(|value| ip(value)).collect(),
             bypass: bypass.iter().map(|value| (*value).to_string()).collect(),
+            raw: false,
         }
     }
 
@@ -241,6 +242,13 @@ bypass = ["example.com"]
     #[test]
     fn rejects_an_unknown_key() {
         let error = parse("verbose = true").expect_err("unknown");
+        assert!(matches!(error, Error::Parse(_)));
+        assert!(error.to_string().contains("unknown field"));
+    }
+
+    #[test]
+    fn rejects_raw_in_the_file() {
+        let error = parse("raw = true").expect_err("raw");
         assert!(matches!(error, Error::Parse(_)));
         assert!(error.to_string().contains("unknown field"));
     }
